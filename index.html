@@ -1,0 +1,256 @@
+ <!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Meus Gastos</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Schibsted+Grotesk:wght@400;500;700&display=swap" rel="stylesheet">
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
+<style>
+:root{--bg:#eef1f4;--card:#fff;--ink:#14202b;--mut:#5d6b78;--line:#d9e0e6;--ac:#0f766e;--acs:#d5efec;--warn:#b45309;--warns:#fdecd2;--bad:#b91c1c;--bads:#fbdcdc;color-scheme:light}
+@media(prefers-color-scheme:dark){:root{--bg:#0f1a22;--card:#17252f;--ink:#e6edf2;--mut:#98a8b5;--line:#27384a;--ac:#2dd4bf;--acs:#12403d;--warn:#fbbf24;--warns:#4a3510;--bad:#f87171;--bads:#4a1d1d;color-scheme:dark}}
+*{box-sizing:border-box}body{margin:0;font:15px/1.45 'Schibsted Grotesk',system-ui,sans-serif;background:var(--bg);color:var(--ink);font-variant-numeric:tabular-nums}
+header{position:sticky;top:0;z-index:5;background:var(--ink);color:var(--bg);display:flex;align-items:center;gap:12px;padding:10px 16px;overflow-x:auto}
+header b{font-size:17px;white-space:nowrap}nav{display:flex;gap:4px;flex:1}
+nav button{background:none;border:0;color:inherit;opacity:.7;padding:7px 11px;border-radius:8px;font:inherit;cursor:pointer;white-space:nowrap}
+nav button.on{opacity:1;background:var(--ac);color:#fff}
+main{max-width:860px;margin:0 auto;padding:16px}
+h2{margin:22px 0 10px;font-size:19px}h3{margin:0 0 8px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px;margin-bottom:12px}
+.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.sp{flex:1}
+button,.btn{background:var(--ac);color:#fff;border:0;border-radius:8px;padding:8px 13px;font:inherit;cursor:pointer}
+button.g{background:transparent;color:var(--ink);border:1px solid var(--line)}button.s{padding:4px 9px;font-size:13px}button.d{color:var(--bad)}
+input,select{font:inherit;color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:8px;padding:8px;width:100%}
+label{display:block;margin-bottom:10px;color:var(--mut);font-size:13px}label input,label select{margin-top:3px;color:var(--ink);font-size:15px}
+.tot{font-size:30px;font-weight:700}.mut{color:var(--mut);font-size:13px}
+.item{display:flex;gap:10px;align-items:center;padding:10px 0;border-top:1px solid var(--line);flex-wrap:wrap}.item:first-child{border-top:0}
+.item .m{flex:1;min-width:150px}.amt{font-weight:700;white-space:nowrap}
+.chip{font-size:12px;padding:2px 8px;border-radius:99px;background:var(--acs);color:var(--ac)}
+.chip.p{background:var(--warns);color:var(--warn)}.chip.o{background:var(--bads);color:var(--bad)}
+.al{border-left:4px solid var(--warn)}.al.o{border-color:var(--bad)}.al input{width:110px;padding:5px}
+.bar{height:8px;border-radius:4px;background:var(--acs);margin-top:4px}.bar i{display:block;height:100%;background:var(--ac);border-radius:4px}
+dialog{border:1px solid var(--line);border-radius:14px;background:var(--card);color:var(--ink);width:min(420px,94vw);padding:18px}
+dialog::backdrop{background:#0008}
+.auth{max-width:340px;margin:12vh auto;padding:16px}.err{color:var(--bad);min-height:20px}
+.filters{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:8px;margin-bottom:10px}
+:focus-visible{outline:2px solid var(--ac);outline-offset:2px}
+</style>
+</head>
+<body>
+<div id="app"></div>
+<dialog id="dlg"></dialog>
+<script>
+// ====== CONFIGURE AQUI (Supabase > Project Settings > API) ======
+const SB_URL = 'https://dkvrcyitlsmvgbfyfcqm.supabase.co';
+const SB_KEY = 'sb_publishable_oxQgipqTYjuQUaZHDEut1A_c1TRtvLT';
+// ================================================================
+const sb = supabase.createClient(SB_URL, SB_KEY);
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const R = v => v == null ? '—' : (+v).toLocaleString('pt-BR', {style:'currency', currency:'BRL'});
+const iso = d => new Date(d.getTime() - d.getTimezoneOffset()*6e4).toISOString().slice(0,10);
+const T = () => iso(new Date());
+const D = s => new Date(s + 'T12:00');
+const addD = (s, n) => { const d = D(s); d.setDate(d.getDate() + n); return iso(d) };
+const fd = s => s ? D(s).toLocaleDateString('pt-BR') : '';
+const clamp = (y, m, d) => iso(new Date(y, m, Math.min(d, new Date(y, m + 1, 0).getDate()), 12));
+const MES = s => D(s).toLocaleDateString('pt-BR', {month:'long', year:'numeric'});
+let S = {categories:[], cards:[], bills:[], plans:[], entries:[]}, tab = 'painel', per = 'month', ref = T(), F = {q:'', cat:'', st:''};
+
+// ---------- login ----------
+function authView(msg = '') {
+  $('#app').innerHTML = `<div class="auth card"><h2 style="margin-top:0">Meus Gastos</h2>
+  <label>E-mail<input id="em" type="email" autocomplete="email"></label>
+  <label>Senha<input id="pw" type="password" autocomplete="current-password"></label>
+  <p class="err" id="er">${msg}</p>
+  <div class="row"><button id="li">Entrar</button><button class="g" id="su">Criar conta</button></div></div>`;
+  const go = async up => {
+    const c = {email: $('#em').value, password: $('#pw').value};
+    const {data, error} = up ? await sb.auth.signUp(c) : await sb.auth.signInWithPassword(c);
+    if (error) return $('#er').textContent = error.message;
+    if (up && !data.session) return $('#er').textContent = 'Conta criada. Confirme pelo e-mail e entre.';
+  };
+  $('#li').onclick = () => go(false); $('#su').onclick = () => go(true);
+}
+sb.auth.onAuthStateChange((_, s) => s ? load() : authView());
+
+// ---------- dados ----------
+async function fetchAll() {
+  for (const t of Object.keys(S)) { const {data} = await sb.from(t).select('*').order('created_at'); S[t] = data || [] }
+}
+async function load() {
+  await fetchAll();
+  if (!S.categories.length) {
+    await sb.from('categories').insert(['Casa/Residência','Carro','Pessoal','Alimentação','Saúde','Lazer'].map(name => ({name})));
+    await fetchAll();
+  }
+  await gen(); render();
+}
+// gera lançamentos pendentes das contas recorrentes (mês atual e próximo)
+async function gen() {
+  const n = new Date(), rows = [];
+  for (const b of S.bills.filter(b => b.active)) for (const o of [0, 1]) {
+    const d = new Date(n.getFullYear(), n.getMonth() + o, 1);
+    if (b.freq === 'anual' && d.getMonth() + 1 !== b.due_month) continue;
+    const dt = clamp(d.getFullYear(), d.getMonth(), b.due_day);
+    if (!S.entries.some(e => e.bill_id === b.id && e.date === dt))
+      rows.push({description: b.name, amount: b.amount, date: dt, category_id: b.category_id, bill_id: b.id, status: 'pendente'});
+  }
+  if (rows.length) { await sb.from('entries').upsert(rows, {onConflict:'bill_id,date', ignoreDuplicates:true}); await fetchAll() }
+}
+const cat = id => (S.categories.find(c => c.id === id) || {}).name || 'Sem categoria';
+const card = id => S.cards.find(c => c.id === id);
+const invMonth = (c, date) => { const d = D(date); return clamp(d.getFullYear(), d.getMonth() + (d.getDate() > c.closing_day ? 1 : 0), 1) };
+const invDue = (c, im) => { const d = D(im); return clamp(d.getFullYear(), d.getMonth() + (c.due_day <= c.closing_day ? 1 : 0), c.due_day) };
+function invoices() {
+  const g = {};
+  S.entries.filter(e => e.card_id && e.invoice_month).forEach(e => { (g[e.card_id + e.invoice_month] ||= {c: card(e.card_id), m: e.invoice_month, es: []}).es.push(e) });
+  return Object.values(g).filter(i => i.c).map(i => ({...i, total: i.es.reduce((s, e) => s + +e.amount || 0, 0), open: i.es.filter(e => e.status === 'pendente'), due: invDue(i.c, i.m)})).sort((a, b) => b.m.localeCompare(a.m));
+}
+function range() {
+  const d = D(ref), y = d.getFullYear(), m = d.getMonth();
+  if (per === 'day') return [ref, ref];
+  if (per === 'week') { const s = addD(ref, -((d.getDay() + 6) % 7)); return [s, addD(s, 6)] }
+  if (per === 'month') return [clamp(y, m, 1), clamp(y, m + 1, 0)];
+  return [clamp(y, 0, 1), clamp(y, 11, 31)];
+}
+function shift(n) {
+  const d = D(ref);
+  if (per === 'day') d.setDate(d.getDate() + n); else if (per === 'week') d.setDate(d.getDate() + 7*n);
+  else if (per === 'month') d.setMonth(d.getMonth() + n); else d.setFullYear(d.getFullYear() + n);
+  ref = iso(d); render();
+}
+
+// ---------- ações ----------
+const fail = r => { if (r && r.error) { alert(r.error.message); throw r.error } return r };
+const save = async (t, id, o) => fail(id ? await sb.from(t).update(o).eq('id', id) : await sb.from(t).insert(o));
+const del = async (t, id, msg = 'Excluir?') => { if (confirm(msg)) { fail(await sb.from(t).delete().eq('id', id)); load() } };
+async function pay(id) {
+  const e = S.entries.find(x => x.id === id), i = $('#v' + id), a = i ? +i.value : +e.amount;
+  if (!a) return alert('Informe o valor pago.');
+  fail(await sb.from('entries').update({amount: a, status: 'pago', paid_date: T()}).eq('id', id)); load();
+}
+async function payInvoice(cid, m) {
+  const ids = S.entries.filter(e => e.card_id === cid && e.invoice_month === m && e.status === 'pendente').map(e => e.id);
+  if (confirm('Marcar a fatura como paga?')) { fail(await sb.from('entries').update({status: 'pago', paid_date: T()}).in('id', ids)); load() }
+}
+function form(title, fs, cb) {
+  const d = $('#dlg');
+  d.innerHTML = `<h3>${title}</h3><form>${fs.map(f => `<label>${f.l}${f.o
+    ? `<select name="${f.k}">${f.o.map(o => `<option value="${o[0]}" ${o[0] == f.v ? 'selected' : ''}>${esc(o[1])}</option>`).join('')}</select>`
+    : `<input name="${f.k}" type="${f.t || 'text'}" step="any" value="${esc(f.v)}">`}</label>`).join('')}
+    <div class="row"><span class="sp"></span><button type="button" class="g" onclick="dlg.close()">Cancelar</button><button>Salvar</button></div></form>`;
+  d.querySelector('form').onsubmit = async ev => { ev.preventDefault(); await cb(Object.fromEntries(new FormData(ev.target))); d.close(); load() };
+  d.showModal();
+}
+const catO = () => S.categories.map(c => [c.id, c.name]);
+const cardO = () => [['', '— sem cartão —'], ...S.cards.map(c => [c.id, c.name])];
+
+function entryForm(e = {}) {
+  form(e.id ? 'Editar lançamento' : 'Novo gasto', [
+    {k:'description', l:'Descrição', v:e.description}, {k:'amount', l:'Valor (R$)', t:'number', v:e.amount},
+    {k:'date', l:'Data', t:'date', v:e.date || T()}, {k:'category_id', l:'Categoria', o:catO(), v:e.category_id},
+    {k:'card_id', l:'Cartão de crédito', o:cardO(), v:e.card_id || ''},
+    {k:'status', l:'Situação', o:[['pago','Pago'],['pendente','Pendente / não pago']], v:e.status || 'pago'}
+  ], async o => {
+    const c = card(o.card_id);
+    const p = {description:o.description, amount:o.amount === '' ? null : +o.amount, date:o.date, category_id:o.category_id, card_id:c ? c.id : null,
+      invoice_month: c ? invMonth(c, o.date) : null, status: (c && !e.id) ? 'pendente' : o.status};
+    p.paid_date = p.status === 'pago' ? (e.paid_date || o.date) : null;
+    await save('entries', e.id, p);
+  });
+}
+function billForm(b = {}) {
+  form(b.id ? 'Editar conta' : 'Nova conta recorrente', [
+    {k:'name', l:'Nome (ex.: Conta de luz)', v:b.name}, {k:'category_id', l:'Categoria', o:catO(), v:b.category_id},
+    {k:'freq', l:'Frequência', o:[['mensal','Mensal'],['anual','Anual']], v:b.freq || 'mensal'},
+    {k:'due_day', l:'Dia do vencimento', t:'number', v:b.due_day || 10}, {k:'due_month', l:'Mês do vencimento (só anual, 1-12)', t:'number', v:b.due_month},
+    {k:'amount', l:'Valor fixo (vazio se variável)', t:'number', v:b.amount},
+    {k:'active', l:'Ativa', o:[['true','Sim'],['false','Não']], v:String(b.active ?? true)}
+  ], o => save('bills', b.id, {name:o.name, category_id:o.category_id, freq:o.freq, due_day:+o.due_day, due_month:o.due_month ? +o.due_month : null, amount:o.amount === '' ? null : +o.amount, active:o.active === 'true'}));
+}
+function planForm() {
+  form('Novo parcelamento', [
+    {k:'description', l:'Descrição'}, {k:'total', l:'Valor total (R$)', t:'number'}, {k:'n', l:'Nº de parcelas', t:'number', v:12},
+    {k:'first', l:'Data da 1ª parcela', t:'date', v:T()}, {k:'category_id', l:'Categoria', o:catO()}, {k:'card_id', l:'Cartão (opcional)', o:cardO()}
+  ], async o => {
+    const n = +o.n, total = Math.round(+o.total * 100), base = Math.floor(total / n), c = card(o.card_id);
+    const {data, error} = await sb.from('plans').insert({description:o.description, total:+o.total, n, category_id:o.category_id, card_id:c ? c.id : null}).select().single();
+    if (error) return alert(error.message);
+    const f = D(o.first), rows = [];
+    for (let i = 0; i < n; i++) {
+      const dt = clamp(f.getFullYear(), f.getMonth() + i, f.getDate());
+      rows.push({description:`${o.description} (${i + 1}/${n})`, amount:(i === n - 1 ? total - base*(n - 1) : base) / 100, date:dt, category_id:o.category_id,
+        card_id:c ? c.id : null, invoice_month:c ? invMonth(c, dt) : null, plan_id:data.id, status:'pendente'});
+    }
+    fail(await sb.from('entries').insert(rows));
+  });
+}
+const cardForm = () => form('Novo cartão', [{k:'name', l:'Nome do cartão'}, {k:'closing_day', l:'Dia de fechamento da fatura', t:'number', v:25}, {k:'due_day', l:'Dia de vencimento', t:'number', v:5}],
+  o => save('cards', null, {name:o.name, closing_day:+o.closing_day, due_day:+o.due_day}));
+const catForm = () => form('Nova categoria', [{k:'name', l:'Nome'}], o => save('categories', null, {name:o.name}));
+
+// ---------- telas ----------
+function row(e, pay_ = true) {
+  const late = e.status === 'pendente' && !e.card_id && e.date < T();
+  return `<div class="item"><div class="m"><b>${esc(e.description)}</b><div class="mut">${fd(e.date)} · ${esc(cat(e.category_id))}${e.card_id ? ' · 💳 ' + esc((card(e.card_id) || {}).name) : ''}${e.bill_id ? ' · conta' : ''}${e.plan_id ? ' · parcelado' : ''}</div></div>
+  <span class="chip ${e.status === 'pago' ? '' : late ? 'o' : 'p'}">${e.status === 'pago' ? 'pago' : late ? 'atrasado' : 'pendente'}</span><span class="amt">${R(e.amount)}</span>
+  ${pay_ && e.status === 'pendente' && !e.card_id ? `<button class="s" onclick="pay('${e.id}')">Pagar</button>` : ''}
+  <button class="s g" onclick="entryForm(S.entries.find(x=>x.id=='${e.id}'))">Editar</button><button class="s g d" onclick="del('entries','${e.id}')">✕</button></div>`;
+}
+function alerts() {
+  const lim = addD(T(), 5), out = [];
+  S.entries.filter(e => e.status === 'pendente' && !e.card_id && e.date <= lim && (e.bill_id || e.plan_id)).sort((a, b) => a.date.localeCompare(b.date)).forEach(e => {
+    const late = e.date < T();
+    out.push(`<div class="card al ${late ? 'o' : ''}"><div class="row"><div class="sp"><b>${esc(e.description)}</b><div class="mut">${late ? 'Venceu em ' : 'Vence em '}${fd(e.date)} · já foi pago? Registre o valor.</div></div>
+    <input id="v${e.id}" type="number" step="any" placeholder="Valor" value="${e.amount ?? ''}"><button onclick="pay('${e.id}')">Foi pago</button></div></div>`);
+  });
+  invoices().filter(i => i.open.length && i.due <= lim).forEach(i =>
+    out.push(`<div class="card al ${i.due < T() ? 'o' : ''}"><div class="row"><div class="sp"><b>Fatura ${esc(i.c.name)} · ${MES(i.m)}</b><div class="mut">Vence em ${fd(i.due)} · ${R(i.total)}</div></div><button onclick="payInvoice('${i.c.id}','${i.m}')">Fatura paga</button></div></div>`));
+  return out.length ? `<h2>Atenção</h2>${out.join('')}` : '';
+}
+function painel() {
+  const [a, b] = range(), es = S.entries.filter(e => e.date >= a && e.date <= b), tot = es.reduce((s, e) => s + +e.amount || 0, 0);
+  const by = {}; es.forEach(e => by[cat(e.category_id)] = (by[cat(e.category_id)] || 0) + (+e.amount || 0));
+  const mx = Math.max(1, ...Object.values(by)), pend = es.filter(e => e.status === 'pendente').reduce((s, e) => s + +e.amount || 0, 0);
+  return `${alerts()}<h2>Resumo</h2><div class="card"><div class="row">${[['day','Dia'],['week','Semana'],['month','Mês'],['year','Ano']].map(p => `<button class="s ${per === p[0] ? '' : 'g'}" onclick="per='${p[0]}';render()">${p[1]}</button>`).join('')}<span class="sp"></span>
+  <button class="s g" onclick="shift(-1)">‹</button><button class="s g" onclick="ref=T();render()">Hoje</button><button class="s g" onclick="shift(1)">›</button></div>
+  <div class="mut" style="margin-top:10px">${fd(a)}${a !== b ? ' a ' + fd(b) : ''}</div><div class="tot">${R(tot)}</div><div class="mut">A pagar neste período: ${R(pend)}</div></div>
+  <div class="card"><h3>Por categoria</h3>${Object.entries(by).sort((x, y) => y[1] - x[1]).map(([k, v]) => `<div style="margin-top:8px"><div class="row"><span class="sp">${esc(k)}</span><b>${R(v)}</b></div><div class="bar"><i style="width:${v / mx * 100}%"></i></div></div>`).join('') || '<p class="mut">Nenhum gasto neste período.</p>'}</div>`;
+}
+function lanc() {
+  const [a, b] = range(), q = F.q.toLowerCase();
+  const es = S.entries.filter(e => e.date >= a && e.date <= b && (!F.cat || e.category_id === F.cat) && (!F.st || e.status === F.st) && e.description.toLowerCase().includes(q)).sort((x, y) => y.date.localeCompare(x.date));
+  return `<div class="row"><h2 class="sp">Lançamentos</h2><button onclick="entryForm()">+ Novo gasto</button></div>
+  <div class="card"><div class="row" style="margin-bottom:8px">${[['day','Dia'],['week','Semana'],['month','Mês'],['year','Ano']].map(p => `<button class="s ${per === p[0] ? '' : 'g'}" onclick="per='${p[0]}';render()">${p[1]}</button>`).join('')}<span class="sp"></span><button class="s g" onclick="shift(-1)">‹</button><button class="s g" onclick="shift(1)">›</button></div>
+  <div class="mut">${fd(a)}${a !== b ? ' a ' + fd(b) : ''} · ${es.length} itens · ${R(es.reduce((s, e) => s + +e.amount || 0, 0))}</div>
+  <div class="filters" style="margin-top:8px"><input placeholder="Buscar…" value="${esc(F.q)}" oninput="F.q=this.value;render(true)"><select onchange="F.cat=this.value;render()"><option value="">Todas categorias</option>${S.categories.map(c => `<option value="${c.id}" ${F.cat === c.id ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select>
+  <select onchange="F.st=this.value;render()"><option value="">Todas situações</option><option value="pago" ${F.st === 'pago' ? 'selected' : ''}>Pagos</option><option value="pendente" ${F.st === 'pendente' ? 'selected' : ''}>Pendentes</option></select></div>
+  ${es.map(e => row(e)).join('') || '<p class="mut">Nada por aqui. Registre um gasto com “+ Novo gasto”.</p>'}</div>`;
+}
+const contas = () => `<div class="row"><h2 class="sp">Contas recorrentes</h2><button onclick="billForm()">+ Nova conta</button></div>
+  <p class="mut">Cadastre luz, seguro, internet… O app cria o lançamento pendente de cada vencimento e avisa 5 dias antes.</p>
+  <div class="card">${S.bills.map(b => `<div class="item"><div class="m"><b>${esc(b.name)}</b><div class="mut">${esc(cat(b.category_id))} · ${b.freq} · dia ${b.due_day}${b.freq === 'anual' ? '/' + b.due_month : ''} · ${b.amount != null ? R(b.amount) : 'valor variável'}${b.active ? '' : ' · inativa'}</div></div>
+  <button class="s g" onclick="billForm(S.bills.find(x=>x.id=='${b.id}'))">Editar</button><button class="s g d" onclick="del('bills','${b.id}','Excluir conta? Lançamentos já gerados são mantidos.')">✕</button></div>`).join('') || '<p class="mut">Nenhuma conta cadastrada.</p>'}</div>`;
+const parc = () => `<div class="row"><h2 class="sp">Parcelados</h2><button onclick="planForm()">+ Novo parcelamento</button></div>
+  ${S.plans.map(p => { const es = S.entries.filter(e => e.plan_id === p.id).sort((a, b) => a.date.localeCompare(b.date)), pg = es.filter(e => e.status === 'pago'), rest = es.filter(e => e.status === 'pendente').reduce((s, e) => s + +e.amount, 0);
+  return `<div class="card"><div class="row"><div class="sp"><b>${esc(p.description)}</b><div class="mut">${pg.length}/${p.n} pagas · total ${R(p.total)} · falta ${R(rest)}${p.card_id ? ' · 💳 ' + esc((card(p.card_id) || {}).name) : ''}</div></div><button class="s g d" onclick="del('plans','${p.id}','Excluir parcelamento e todas as parcelas?')">Excluir</button></div>
+  <div class="bar"><i style="width:${pg.length / p.n * 100}%"></i></div><details><summary class="mut">Ver parcelas</summary>${es.map(e => row(e)).join('')}</details></div>` }).join('') || '<p class="mut">Nenhum parcelamento.</p>'}`;
+const cartoes = () => `<div class="row"><h2 class="sp">Cartões</h2><button onclick="cardForm()">+ Novo cartão</button></div>
+  <p class="mut">Compras feitas após o dia de fechamento entram na fatura seguinte. Edite a data de um gasto para mudá-lo de fatura.</p>
+  ${S.cards.map(c => `<div class="card"><div class="row"><div class="sp"><b>💳 ${esc(c.name)}</b><div class="mut">Fecha dia ${c.closing_day} · vence dia ${c.due_day}</div></div><button class="s g d" onclick="del('cards','${c.id}','Excluir cartão?')">Excluir</button></div>
+  ${invoices().filter(i => i.c.id === c.id).map(i => `<details><summary class="row" style="padding:8px 0;cursor:pointer"><b class="sp">${MES(i.m)}</b><span class="chip ${i.open.length ? 'p' : ''}">${i.open.length ? 'aberta' : 'paga'}</span><span class="amt">${R(i.total)}</span></summary>
+  <div class="mut">Vencimento ${fd(i.due)}</div>${i.es.map(e => row(e, false)).join('')}${i.open.length ? `<button style="margin-top:8px" onclick="payInvoice('${c.id}','${i.m}')">Marcar fatura como paga</button>` : ''}</details>`).join('') || '<p class="mut">Sem compras no cartão.</p>'}</div>`).join('') || '<p class="mut">Cadastre um cartão para começar.</p>'}`;
+const cats = () => `<div class="row"><h2 class="sp">Categorias</h2><button onclick="catForm()">+ Nova categoria</button></div><div class="card">${S.categories.map(c => `<div class="item"><span class="m">${esc(c.name)}</span><button class="s g d" onclick="del('categories','${c.id}','Excluir categoria?')">✕</button></div>`).join('')}</div>`;
+
+const TABS = {painel:['Painel', painel], lanc:['Lançamentos', lanc], contas:['Contas', contas], parc:['Parcelados', parc], cartoes:['Cartões', cartoes], cats:['Categorias', cats]};
+function render(keep) {
+  const x = document.activeElement, pos = keep && x ? x.selectionStart : 0;
+  $('#app').innerHTML = `<header><b>Meus Gastos</b><nav>${Object.entries(TABS).map(([k, v]) => `<button class="${tab === k ? 'on' : ''}" onclick="tab='${k}';render()">${v[0]}</button>`).join('')}</nav><button class="s g" style="color:inherit" onclick="sb.auth.signOut()">Sair</button></header><main>${TABS[tab][1]()}</main>`;
+  if (keep) { const i = $('input[placeholder="Buscar…"]'); if (i) { i.focus(); i.setSelectionRange(pos, pos) } }
+}
+sb.auth.getSession().then(({data}) => { if (!data.session) authView() });
+</script>
+</body>
+</html>
