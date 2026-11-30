@@ -1,4 +1,4 @@
- <!DOCTYPE html>
+<!DOCTYPE html>
 <html lang="pt-BR">
 <head>
 <meta charset="utf-8">
@@ -73,13 +73,26 @@ function authView(msg = '') {
   };
   $('#li').onclick = () => go(false); $('#su').onclick = () => go(true);
 }
-sb.auth.onAuthStateChange((_, s) => s ? load() : authView());
+// Não usar await/return de chamadas ao Supabase dentro do callback (causa travamento)
+sb.auth.onAuthStateChange((ev, s) => { setTimeout(() => { if (s) { if (ev !== 'TOKEN_REFRESHED') load() } else authView() }, 0) });
+const showErr = m => alert('Erro: ' + m);
+window.addEventListener('unhandledrejection', e => showErr((e.reason && e.reason.message) || e.reason));
+window.addEventListener('error', e => showErr(e.message));
 
 // ---------- dados ----------
 async function fetchAll() {
-  for (const t of Object.keys(S)) { const {data} = await sb.from(t).select('*').order('created_at'); S[t] = data || [] }
+  for (const t of Object.keys(S)) {
+    const {data, error} = await sb.from(t).select('*').order('created_at');
+    if (error) { showErr(`não consegui ler "${t}": ${error.message}. Confira se o schema.sql foi executado no Supabase.`); throw error }
+    S[t] = data || [];
+  }
 }
+let loading = false;
 async function load() {
+  if (loading) return; loading = true;
+  try { await loadInner() } finally { loading = false }
+}
+async function loadInner() {
   await fetchAll();
   if (!S.categories.length) {
     await sb.from('categories').insert(['Casa/Residência','Carro','Pessoal','Alimentação','Saúde','Lazer'].map(name => ({name})));
@@ -141,7 +154,9 @@ function form(title, fs, cb) {
     ? `<select name="${f.k}">${f.o.map(o => `<option value="${o[0]}" ${o[0] == f.v ? 'selected' : ''}>${esc(o[1])}</option>`).join('')}</select>`
     : `<input name="${f.k}" type="${f.t || 'text'}" step="any" value="${esc(f.v)}">`}</label>`).join('')}
     <div class="row"><span class="sp"></span><button type="button" class="g" onclick="dlg.close()">Cancelar</button><button>Salvar</button></div></form>`;
-  d.querySelector('form').onsubmit = async ev => { ev.preventDefault(); await cb(Object.fromEntries(new FormData(ev.target))); d.close(); load() };
+  d.querySelector('form').onsubmit = async ev => { ev.preventDefault();
+    try { await cb(Object.fromEntries(new FormData(ev.target))) } catch (err) { return showErr(err.message || err) }
+    d.close(); load() };
   d.showModal();
 }
 const catO = () => S.categories.map(c => [c.id, c.name]);
@@ -214,7 +229,7 @@ function painel() {
   const [a, b] = range(), es = S.entries.filter(e => e.date >= a && e.date <= b), tot = es.reduce((s, e) => s + +e.amount || 0, 0);
   const by = {}; es.forEach(e => by[cat(e.category_id)] = (by[cat(e.category_id)] || 0) + (+e.amount || 0));
   const mx = Math.max(1, ...Object.values(by)), pend = es.filter(e => e.status === 'pendente').reduce((s, e) => s + +e.amount || 0, 0);
-  return `${alerts()}<h2>Resumo</h2><div class="card"><div class="row">${[['day','Dia'],['week','Semana'],['month','Mês'],['year','Ano']].map(p => `<button class="s ${per === p[0] ? '' : 'g'}" onclick="per='${p[0]}';render()">${p[1]}</button>`).join('')}<span class="sp"></span>
+  return `${alerts()}<div class="row"><h2 class="sp">Resumo</h2><button onclick="entryForm()">+ Novo gasto</button></div><div class="card"><div class="row">${[['day','Dia'],['week','Semana'],['month','Mês'],['year','Ano']].map(p => `<button class="s ${per === p[0] ? '' : 'g'}" onclick="per='${p[0]}';render()">${p[1]}</button>`).join('')}<span class="sp"></span>
   <button class="s g" onclick="shift(-1)">‹</button><button class="s g" onclick="ref=T();render()">Hoje</button><button class="s g" onclick="shift(1)">›</button></div>
   <div class="mut" style="margin-top:10px">${fd(a)}${a !== b ? ' a ' + fd(b) : ''}</div><div class="tot">${R(tot)}</div><div class="mut">A pagar neste período: ${R(pend)}</div></div>
   <div class="card"><h3>Por categoria</h3>${Object.entries(by).sort((x, y) => y[1] - x[1]).map(([k, v]) => `<div style="margin-top:8px"><div class="row"><span class="sp">${esc(k)}</span><b>${R(v)}</b></div><div class="bar"><i style="width:${v / mx * 100}%"></i></div></div>`).join('') || '<p class="mut">Nenhum gasto neste período.</p>'}</div>`;
