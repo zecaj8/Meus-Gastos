@@ -2,8 +2,17 @@
 <html lang="pt-BR">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Meus Gastos v2</title>
+<meta http-equiv="Cache-Control" content="no-cache, must-revalidate">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<meta name="theme-color" content="#14202b">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Gastos">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<title>Meus Gastos v3</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Schibsted+Grotesk:wght@400;500;700&display=swap" rel="stylesheet">
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
@@ -35,6 +44,10 @@ dialog::backdrop{background:#0008}
 .auth{max-width:340px;margin:12vh auto;padding:16px}.err{color:var(--bad);min-height:20px}
 .filters{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:8px;margin-bottom:10px}
 :focus-visible{outline:2px solid var(--ac);outline-offset:2px}
+header{padding-top:calc(10px + env(safe-area-inset-top,0px))}
+main{padding-bottom:calc(24px + env(safe-area-inset-bottom,0px))}
+input,select{font-size:16px;min-height:42px}
+@media(max-width:600px){button{min-height:40px}button.s{min-height:34px}.item{gap:8px}main{padding:12px}}
 </style>
 </head>
 <body>
@@ -45,7 +58,9 @@ dialog::backdrop{background:#0008}
 const SB_URL = 'https://dkvrcyitlsmvgbfyfcqm.supabase.co';
 const SB_KEY = 'sb_publishable_oxQgipqTYjuQUaZHDEut1A_c1TRtvLT';
 // ================================================================
-const sb = supabase.createClient(SB_URL, SB_KEY);
+// lock sem navigator.locks: evita o travamento ao recarregar a página
+const APP_V = 'v5';
+const sb = supabase.createClient(SB_URL, SB_KEY, {auth: {lock: async (n, t, fn) => await fn()}});
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const R = v => v == null ? '—' : (+v).toLocaleString('pt-BR', {style:'currency', currency:'BRL'});
@@ -59,7 +74,9 @@ const MES = s => D(s).toLocaleDateString('pt-BR', {month:'long', year:'numeric'}
 let S = {categories:[], cards:[], bills:[], plans:[], entries:[]}, tab = 'painel', per = 'month', ref = T(), F = {q:'', cat:'', st:''};
 
 // ---------- login ----------
+let authOn = false, ready = false;
 function authView(msg = '') {
+  authOn = true;
   $('#app').innerHTML = `<div class="auth card"><h2 style="margin-top:0">Meus Gastos</h2>
   <label>E-mail<input id="em" type="email" autocomplete="email"></label>
   <label>Senha<input id="pw" type="password" autocomplete="current-password"></label>
@@ -73,8 +90,22 @@ function authView(msg = '') {
   };
   $('#li').onclick = () => go(false); $('#su').onclick = () => go(true);
 }
+$('#app').innerHTML = `<p class="auth mut">Carregando… (${APP_V})</p>`;
 // Não usar await/return de chamadas ao Supabase dentro do callback (causa travamento)
-sb.auth.onAuthStateChange((ev, s) => { setTimeout(() => { if (s) { if (ev !== 'TOKEN_REFRESHED') load() } else authView() }, 0) });
+sb.auth.onAuthStateChange((ev, s) => { setTimeout(() => { if (s) { if (!ready) load() } else { ready = false; authView() } }, 0) });
+function recoverView(msg) {
+  authOn = true;
+  $('#app').innerHTML = `<div class="auth card"><h3>Não foi possível carregar</h3><p class="mut">${esc(msg || 'Tempo esgotado.')}</p><div class="row"><button id="rt">Tentar de novo</button><button class="g" id="rs">Sair e entrar novamente</button></div></div>`;
+  $('#rt').onclick = () => { $('#app').innerHTML = '<p class="auth mut">Carregando…</p>'; load() };
+  $('#rs').onclick = () => { Object.keys(localStorage).filter(k => k.startsWith('sb-')).forEach(k => localStorage.removeItem(k)); location.reload() };
+}
+// Sessão salva que não responde: limpa sozinha e volta ao login
+async function resetSession(msg) {
+  Object.keys(localStorage).filter(k => k.startsWith('sb-')).forEach(k => localStorage.removeItem(k));
+  try { sb.auth.signOut({scope: 'local'}).catch(() => {}) } catch (e) {}  // sem await: pode travar
+  ready = false; authView(msg);
+}
+setTimeout(() => { if (!ready && !authOn) resetSession('Sessão expirada. Entre novamente.') }, 6000);
 const showErr = m => alert('Erro: ' + m);
 window.addEventListener('unhandledrejection', e => showErr((e.reason && e.reason.message) || e.reason));
 window.addEventListener('error', e => showErr(e.message));
@@ -83,14 +114,14 @@ window.addEventListener('error', e => showErr(e.message));
 async function fetchAll() {
   for (const t of Object.keys(S)) {
     const {data, error} = await sb.from(t).select('*').order('created_at');
-    if (error) { showErr(`não consegui ler "${t}": ${error.message}. Confira se o schema.sql foi executado no Supabase.`); throw error }
+    if (error) throw new Error(`não consegui ler "${t}": ${error.message}. Confira se o schema.sql foi executado no Supabase.`)
     S[t] = data || [];
   }
 }
 let loading = false;
 async function load() {
   if (loading) return; loading = true;
-  try { await loadInner() } finally { loading = false }
+  try { await loadInner(); ready = true; authOn = false } catch (e) { recoverView(e.message || String(e)) } finally { loading = false }
 }
 async function loadInner() {
   await fetchAll();
@@ -262,10 +293,12 @@ const cats = () => `<div class="row"><h2 class="sp">Categorias</h2><button oncli
 const TABS = {painel:['Painel', painel], lanc:['Lançamentos', lanc], contas:['Contas', contas], parc:['Parcelados', parc], cartoes:['Cartões', cartoes], cats:['Categorias', cats]};
 function render(keep) {
   const x = document.activeElement, pos = keep && x ? x.selectionStart : 0;
-  $('#app').innerHTML = `<header><b>Meus Gastos</b><nav>${Object.entries(TABS).map(([k, v]) => `<button class="${tab === k ? 'on' : ''}" onclick="tab='${k}';render()">${v[0]}</button>`).join('')}</nav><button class="s g" style="color:inherit" onclick="sb.auth.signOut()">Sair</button></header><main>${TABS[tab][1]()}</main>`;
+  $('#app').innerHTML = `<header><b title="${APP_V}">Meus Gastos</b><nav>${Object.entries(TABS).map(([k, v]) => `<button class="${tab === k ? 'on' : ''}" onclick="tab='${k}';render()">${v[0]}</button>`).join('')}</nav><button class="s g" style="color:inherit" onclick="sb.auth.signOut()">Sair</button></header><main>${TABS[tab][1]()}</main>`;
   if (keep) { const i = $('input[placeholder="Buscar…"]'); if (i) { i.focus(); i.setSelectionRange(pos, pos) } }
 }
 sb.auth.getSession().then(({data}) => { if (!data.session) authView() });
+if ('serviceWorker' in navigator) window.addEventListener('load', () => navigator.serviceWorker.register('sw.js', {updateViaCache: 'none'}).catch(() => {}));
 </script>
 </body>
 </html>
+
